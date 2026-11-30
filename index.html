@@ -273,7 +273,15 @@ const MEAL = 'Almuerzo/Desayuno/Cena';
 const MEALS = ['Desayuno', 'Almuerzo', 'Cena'];
 const TAMBO = 'Tambo/Oxxo';
 const FOOD_CATS = ['Supermercado', 'Comidas fuera', MEAL, TAMBO];
-const PICK_DEFAULT = [MEAL, 'Comidas fuera', TAMBO, 'Transporte', 'Salud', 'Otros'];
+const PICK_DEFAULT = [MEAL, 'Comidas fuera', 'Transporte', 'Salud', 'Otros'];
+// atajos: un toque marca la categoría y la nota
+const QUICK = [
+  { label: 'Desayuno', icon: '☕', cat: MEAL, note: 'Desayuno' },
+  { label: 'Almuerzo', icon: '🍛', cat: MEAL, note: 'Almuerzo' },
+  { label: 'Cena', icon: '🌙', cat: MEAL, note: 'Cena' },
+  { label: 'Tambo/Oxxo', icon: '🏪', cat: 'Comidas fuera', note: 'Tambo/Oxxo' }
+];
+const QUICK_NOTES = QUICK.map(q => q.note);
 const CAT_ICONS = { [MEAL]: '🍽️', 'Comidas fuera': '🍔', [TAMBO]: '🏪', 'Transporte': '🚌', 'Salud': '💊', 'Otros': '📦', 'Supermercado': '🛒',
   'Alquiler': '🏠', 'Suscripciones': '🔁', 'Servicios': '📶', 'Ropa': '👕', 'Ocio': '🎉', 'Deudas': '🏦', 'Regalos': '🎁', 'Educación': '📚', 'Gimnasio': '🏋️' };
 const METHOD_ICONS = { 'Efectivo': '💵', 'Débito': '💳', 'Yape/Plin': '📱', 'Tarjeta de crédito': '🏦', 'Tarjeta alimentos': '🥗' };
@@ -346,9 +354,11 @@ function load() {
     S.catsHidden = S.catsG.filter(c => !PICK_DEFAULT.includes(c));
     save();
   }
-  if (!S.catsG.includes(TAMBO) && !(S.migr || {}).tambo) {
-    const i = S.catsG.indexOf('Comidas fuera'); S.catsG.splice(i >= 0 ? i + 1 : 0, 0, TAMBO);
-    S.migr = { ...(S.migr || {}), tambo: true }; save();
+  if (S.catsG.includes(TAMBO)) { // v15: Tambo/Oxxo es un atajo de "Comidas fuera", no una categoría
+    S.movements.forEach(m => { if (m.type === 'gasto' && m.category === TAMBO) { m.category = 'Comidas fuera'; if (!m.note) m.note = TAMBO; } });
+    S.fixed.forEach(f => { if (f.category === TAMBO) f.category = 'Comidas fuera'; });
+    S.catsG = S.catsG.filter(c => c !== TAMBO); S.catsHidden = S.catsHidden.filter(c => c !== TAMBO);
+    save();
   }
   if (S.card.openClose === undefined) { // de v1/v2: los S/ 745 eran consumos del periodo que cierra el 25 nov
     Object.assign(S.card, { openBase: S.card.base || 0, openClose: '2026-11-25', prevBase: 0, prevClose: '2026-10-23', closeDay: 25 });
@@ -1189,7 +1199,7 @@ function vAjustes() {
     <div class="sub" style="margin-bottom:12px">Tus datos viven solo en este iPhone. Guarda una copia en Archivos o iCloud de vez en cuando.</div>
     <div class="cta"><button class="btn gold" data-act="export">Exportar copia</button><button class="btn" data-act="import">Importar copia</button><button class="btn" data-act="csv">Exportar a Excel (CSV)</button></div>
     <button class="btn danger block mt" data-act="reset">Borrar todo</button></div>
-  <div class="sub" style="text-align:center;margin:18px 0">Finanzas · v14</div>`;
+  <div class="sub" style="text-align:center;margin:18px 0">Finanzas · v15</div>`;
 }
 
 /* ================= Formularios ================= */
@@ -1211,7 +1221,7 @@ function freqAmounts(cat, meal) {
 }
 function recentNotes(cat) {
   const seen = []; for (const m of [...S.movements].sort((a, b) => b.created - a.created)) {
-    if (m.type !== 'gasto' || m.category !== cat || !m.note || MEALS.includes(m.note)) continue;
+    if (m.type !== 'gasto' || m.category !== cat || !m.note || QUICK_NOTES.includes(m.note)) continue;
     if (!seen.includes(m.note)) seen.push(m.note); if (seen.length >= 4) break;
   }
   return seen;
@@ -1219,7 +1229,8 @@ function recentNotes(cat) {
 function updPreview() {
   if (!sheetCtx || sheetCtx.kind !== 'mov') return;
   const m = sheetCtx.m, el = $('#f-prev'), btn = $('#f-savebtn'), a = num(($('#f-amount') || {}).value) || 0;
-  if (btn && !m.id) btn.textContent = a > 0 ? `Añadir ${fmt(a)}` + (m.type === 'gasto' ? ' · ' + (m.category === MEAL && sheetCtx.meal ? sheetCtx.meal : m.category) : '') : 'Añadir';
+  const q = QUICK.find(x => x.cat === m.category && (($('#f-note') || {}).value || m.note || '').toLowerCase() === x.note.toLowerCase());
+  if (btn && !m.id) btn.textContent = a > 0 ? `Añadir ${fmt(a)}` + (m.type === 'gasto' ? ' · ' + (q ? q.label : m.category) : '') : 'Añadir';
   if (!el) return;
   const date = ($('#f-date') || {}).value || todayISO();
   if (m.type !== 'gasto' || m.id || m.loan || m.fixedId) { el.innerHTML = ''; return; }
@@ -1239,16 +1250,16 @@ function drawMovForm() {
   if (isG && m.category && !cats.includes(m.category) && S.catsG.includes(m.category)) cats = [...cats, m.category];
   if (!cats.includes(m.category)) m.category = cats[0];
   const monthCat = isG ? totals(cycle(0)).byCat : {};
-  const meal = isG && m.category === MEAL ? sheetCtx.meal : null;
-  const qa = isG ? freqAmounts(m.category, meal) : [], qn = isG ? recentNotes(m.category) : [];
+  const quick = isG ? QUICK.find(q => q.cat === m.category && (m.note || '').toLowerCase() === q.note.toLowerCase()) : null;
+  const qa = isG ? freqAmounts(m.category, quick ? quick.note : null) : [], qn = isG ? recentNotes(m.category) : [];
   const warn = isG && m.method === 'Tarjeta alimentos' && !FOOD_CATS.includes(m.category);
   const special = m.loan ? (m.loan === 'cuota' ? 'Cuota del crédito' : 'Pago anticipado al crédito') : null;
   openSheet(`<h3>${edit ? 'Editar movimiento' : special || 'Añadir movimiento'}<button data-act="close">Cerrar</button></h3>
     ${special ? '' : `<div class="seg"><button class="${isG ? 'on' : ''}" data-act="ftype" data-v="gasto">Gasto</button><button class="${!isG ? 'on' : ''}" data-act="ftype" data-v="ingreso">Ingreso</button></div>`}
     <input class="amount" id="f-amount" inputmode="decimal" placeholder="S/ 0.00" value="${m.amount === '' ? '' : m.amount}" autocomplete="off">
     <div class="prevline" id="f-prev"></div>
-    ${special ? '' : isG ? `<div class="ctiles">${cats.map(c => `<button class="ctile ${c === m.category ? 'on' : ''}" data-act="fcat" data-v="${esc(c)}"><span class="ci">${catIcon(c)}</span><b>${esc(c === MEAL ? 'Desayuno · Almuerzo · Cena' : c)}</b><em>${monthCat[c] ? fmt(monthCat[c], 0) + ' este mes' : '—'}</em></button>`).join('')}</div>
-      ${m.category === MEAL ? `<div class="seg mt8" style="grid-template-columns:repeat(3,1fr);margin-bottom:0">${MEALS.map(x => `<button class="${x === meal ? 'on' : ''}" data-act="fmeal" data-v="${x}">${x}</button>`).join('')}</div>` : ''}
+    ${special ? '' : isG ? `<div class="seg" style="grid-template-columns:repeat(4,1fr);margin-bottom:10px">${QUICK.map(q => `<button class="${quick === q ? 'on' : ''}" data-act="fquick" data-v="${q.label}" style="height:auto;padding:8px 2px;line-height:1.15"><span style="display:block;font-size:20px">${q.icon}</span><span style="font-size:12px">${q.label}</span></button>`).join('')}</div>
+      <div class="ctiles">${cats.map(c => `<button class="ctile ${c === m.category ? 'on' : ''}" data-act="fcat" data-v="${esc(c)}"><span class="ci">${catIcon(c)}</span><b>${esc(c === MEAL ? 'Desayuno · Almuerzo · Cena' : c)}</b><em>${monthCat[c] ? fmt(monthCat[c], 0) + ' este mes' : '—'}</em></button>`).join('')}</div>
       ${qa.length ? `<span class="f-lbl">Montos frecuentes</span><div class="qrow">${qa.map(v => `<button class="chip q ${Number(m.amount) === v ? 'on' : ''}" data-act="famt" data-v="${v}">${fmt(v).replace('.00', '')}</button>`).join('')}</div>` : ''}`
       : `<span class="f-lbl">Categoría</span><div class="chips">${cats.map(c => `<button class="chip ${c === m.category ? 'on' : ''}" data-act="fcat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>`}
     ${isG ? `<span class="f-lbl">Pagado con</span><div class="qrow">${METHODS.map(x => `<button class="chip ${x === m.method ? 'on' : ''}" data-act="fmethod" data-v="${x}">${METHOD_ICONS[x] || ''} ${x}</button>`).join('')}</div>` : ''}
@@ -1467,8 +1478,13 @@ const actions = {
   ftype(el) { readMovForm(); sheetCtx.m.type = el.dataset.v; drawMovForm(); },
   fcat(el) {
     readMovForm(); const m = sheetCtx.m; m.category = el.dataset.v;
+    if (QUICK_NOTES.includes(m.note)) m.note = '';
     if (m.category === MEAL) { sheetCtx.meal = sheetCtx.meal || mealByHour(); if (!m.note && sheetCtx.meal) m.note = sheetCtx.meal; }
-    else if (MEALS.includes(m.note)) m.note = '';
+    sheetCtx.noFocus = true; drawMovForm();
+  },
+  fquick(el) {
+    readMovForm(); const q = QUICK.find(x => x.label === el.dataset.v), m = sheetCtx.m;
+    m.category = q.cat; m.note = q.note; sheetCtx.meal = MEALS.includes(q.note) ? q.note : null;
     sheetCtx.noFocus = true; drawMovForm();
   },
   fmeal(el) { readMovForm(); const m = sheetCtx.m; sheetCtx.meal = el.dataset.v; if (!m.note || MEALS.includes(m.note)) m.note = el.dataset.v; sheetCtx.noFocus = true; drawMovForm(); },
