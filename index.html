@@ -354,6 +354,11 @@ function load() {
     S.catsHidden = S.catsG.filter(c => !PICK_DEFAULT.includes(c));
     save();
   }
+  if (!(S.migr || {}).pend17) { // v17: deshacer los pagos automáticos de fijos de tu cuenta de este mes
+    const c0 = cycle(0);
+    S.movements = S.movements.filter(m => !(m.auto && m.type === 'gasto' && CASH.includes(m.method) && m.date >= c0.start));
+    S.migr = { ...(S.migr || {}), pend17: true }; save();
+  }
   if (S.catsG.includes(TAMBO)) { // v15: Tambo/Oxxo es un atajo de "Comidas fuera", no una categoría
     S.movements.forEach(m => { if (m.type === 'gasto' && m.category === TAMBO) { m.category = 'Comidas fuera'; if (!m.note) m.note = TAMBO; } });
     S.fixed.forEach(f => { if (f.category === TAMBO) f.category = 'Comidas fuera'; });
@@ -536,9 +541,10 @@ function outflows(from, to) {
     for (const f of S.fixed) {
       if (!f.active || !(f.amount > 0) || !CASH.includes(f.method)) continue;
       const due = dueIn(c, f.day);
-      if (due < from || due > to) continue;
+      const late = due < from && c.key === cycle(0).key;
+      if ((due < from && !late) || due > to) continue;
       if (S.skips.includes(f.id + '|' + c.key) || fixedMov(f, c)) continue;
-      out.push({ label: f.name, date: due, amount: -f.amount, note: dShort(due), color: colorOf(f.category) });
+      out.push({ label: f.name, date: late ? from : due, amount: -f.amount, note: late ? 'pendiente · vencía ' + dShort(due) : (due === from ? 'vence hoy · pendiente' : dShort(due)), color: colorOf(f.category) });
     }
   }
   for (const s of cardStatements().list) {
@@ -653,7 +659,7 @@ function autoFixed() {
   if (c.start < S.startFrom) return 0;
   const today = todayISO(); let added = 0;
   for (const f of S.fixed) {
-    if (!f.active || !(f.amount > 0)) continue;
+    if (!f.active || !(f.amount > 0) || CASH.includes(f.method)) continue; // los de tu cuenta se confirman a mano
     const due = dueIn(c, f.day);
     if (today < due) continue;
     const tag = f.id + '|' + c.key;
@@ -664,6 +670,15 @@ function autoFixed() {
   }
   if (added) save();
   return added;
+}
+
+// gastos fijos de tu cuenta que ya vencieron y no confirmaste
+function pendingFixed() {
+  const c = cycle(0), today = todayISO();
+  if (c.start < S.startFrom) return [];
+  return S.fixed.filter(f => f.active && f.amount > 0 && CASH.includes(f.method))
+    .map(f => ({ f, due: dueIn(c, f.day) }))
+    .filter(x => x.due <= today && !S.skips.includes(x.f.id + '|' + c.key) && !fixedMov(x.f, c));
 }
 
 /* ================= UI general ================= */
@@ -808,6 +823,11 @@ function vInicio() {
   }
 
   // fijos
+  const pf = cur ? pendingFixed() : [];
+  const pendFx = pf.length ? `<div class="card" style="border-color:var(--amber)"><h2>¿Ya los pagaste? <span class="pill due">${pf.length} pendiente${pf.length > 1 ? 's' : ''}</span></h2>
+    ${pf.map(({ f, due }) => `<div class="row"><i class="dot" style="background:${colorOf(f.category)}"></i><div class="t"><b>${esc(f.name)}</b><span>${fmt(f.amount)} · ${due === todayISO() ? 'vence hoy' : 'venció el ' + dShort(due)} · ${esc(f.method)}</span></div>
+      <button class="btn sm" data-act="payfixed" data-id="${f.id}" title="Otro monto">✎</button><button class="btn sm gold" data-act="fixok" data-id="${f.id}">✓ Pagado</button></div>`).join('')}
+    <div class="sub mt8">Mientras no lo confirmes, la app lo deja reservado de tu saldo.</div></div>` : '';
   let fx = '';
   const showFixed = S.fixed.filter(f => f.active);
   if (showFixed.length && off >= 0) {
@@ -819,6 +839,7 @@ function vInicio() {
       if (!(f.amount > 0)) pill = `<span class="pill miss">pon el monto</span>`;
       else if (m) pill = `<span class="pill ok">✓ ${dShort(m.date)}</span>`;
       else if (before) pill = `<span class="pill">desde ${dShort(S.startFrom)}</span>`;
+      else if (CASH.includes(f.method) && due <= todayISO() && off === 0) pill = `<span class="pill miss">pendiente</span>`;
       else pill = `<span class="pill due">vence ${dShort(due)}</span>`;
       const act = !(f.amount > 0) ? `data-act="editfixed" data-id="${f.id}"` : (!m && !before ? `data-act="payfixed" data-id="${f.id}"` : '');
       return `<div class="row ${act ? 'tap' : ''}" ${act}><i class="dot" style="background:${colorOf(f.category)}"></i><div class="t"><b>${esc(f.name)}</b><span>${esc(f.method)}</span></div>${pill}<div class="amt">${f.amount > 0 ? fmt(f.amount) : '—'}</div></div>`;
@@ -826,7 +847,7 @@ function vInicio() {
   }
 
   return `<header class="top"><div><div class="sub">${cur ? `${DAYS_L[now.getDay()]}, ${now.getDate()} de ${MONTHS_L[now.getMonth()]}` : 'Mes de ' + c.monthL + ' ' + c.year}</div><h1>Finanzas</h1></div>${cycleNav()}</header>
-  ${firstUse}${pend}${now2}
+  ${firstUse}${pendFx}${pend}${now2}
   <div class="grid2">
     <div class="card kpi"><div class="lbl">Ingresos del mes</div><div class="v">${fmtC(t.inc, 'inc' + off)}</div>${t.food ? `<div class="note">incl. ${fmt(t.food, 0)} alimentos</div>` : ''}</div>
     <div class="card kpi"><div class="lbl">Gastos del mes</div><div class="v">${fmtC(t.exp, 'exp' + off)}</div><div class="note">balance <span style="color:${t.left < 0 ? 'var(--red)' : 'var(--text)'}">${fmt(t.left, 0)}</span></div></div>
@@ -1199,7 +1220,7 @@ function vAjustes() {
     <div class="sub" style="margin-bottom:12px">Tus datos viven solo en este iPhone. Guarda una copia en Archivos o iCloud de vez en cuando.</div>
     <div class="cta"><button class="btn gold" data-act="export">Exportar copia</button><button class="btn" data-act="import">Importar copia</button><button class="btn" data-act="csv">Exportar a Excel (CSV)</button></div>
     <button class="btn danger block mt" data-act="reset">Borrar todo</button></div>
-  <div class="sub" style="text-align:center;margin:18px 0">Finanzas · v16</div>`;
+  <div class="sub" style="text-align:center;margin:18px 0">Finanzas · v17</div>`;
 }
 
 /* ================= Formularios ================= */
@@ -1393,6 +1414,12 @@ const actions = {
     const i = S.incomes.find(x => x.id === el.dataset.id), early = el.dataset.next === '1', c = cycle(early ? 1 : 0);
     movForm({ type: 'ingreso', amount: i.amount, category: i.category, incomeId: i.id, cycleKey: c.key,
       date: early ? c.start : todayISO(), note: early ? 'depositado el ' + dShort(todayISO()) : (i.name === i.category ? '' : i.name) });
+  },
+  fixok(el) {
+    const f = S.fixed.find(x => x.id === el.dataset.id), c = cycle(0);
+    S.movements.push({ id: uid(), type: 'gasto', amount: f.amount, category: f.category, method: f.method, date: todayISO(), note: f.name,
+      fixedId: f.id, cycleKey: c.key, created: Date.now(), ...(f.loan ? { loan: 'cuota' } : {}) });
+    save(); render(); toast(f.name + ' pagado ✓');
   },
   payfixed(el) {
     const f = S.fixed.find(x => x.id === el.dataset.id); const c = cycle(0);
@@ -1655,6 +1682,7 @@ const n0 = autoFixed();
 render();
 setInterval(applyTheme, 30000);
 if (n0) toast(n0 === 1 ? '1 gasto fijo registrado' : n0 + ' gastos fijos registrados');
+else if (pendingFixed().length) toast('Tienes ' + pendingFixed().length + ' pago(s) por confirmar');
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   // busca versión nueva al abrir y cada vez que vuelves a la app; si llega una, recarga sola una vez
