@@ -587,7 +587,7 @@ function upcoming() {
 const isDaily = m => m.type === 'gasto' && CASH.includes(m.method) && !m.fixedId && !m.loan && !m.goalId;
 function dailyBudget() {
   const u = upcoming(), today = todayISO();
-  const sig = S.movements.filter(m => m.type === 'ajuste' || m.type === 'ahorro' || (m.type === 'ingreso' && m.category !== 'Tarjeta alimentos'))
+  const sig = S.movements.filter(m => m.type === 'ajuste' || m.type === 'ahorro' || m.loan === 'anticipado' || (m.type === 'ingreso' && m.category !== 'Tarjeta alimentos'))
     .reduce((a, m) => a + m.amount, 0).toFixed(2) + '|' + u.horizon;
   let P = S.dailyPlan;
   if (!P || today < P.start || today >= P.end || P.sig !== sig) {
@@ -1199,7 +1199,7 @@ function vAjustes() {
     <div class="sub" style="margin-bottom:12px">Tus datos viven solo en este iPhone. Guarda una copia en Archivos o iCloud de vez en cuando.</div>
     <div class="cta"><button class="btn gold" data-act="export">Exportar copia</button><button class="btn" data-act="import">Importar copia</button><button class="btn" data-act="csv">Exportar a Excel (CSV)</button></div>
     <button class="btn danger block mt" data-act="reset">Borrar todo</button></div>
-  <div class="sub" style="text-align:center;margin:18px 0">Finanzas · v15</div>`;
+  <div class="sub" style="text-align:center;margin:18px 0">Finanzas · v16</div>`;
 }
 
 /* ================= Formularios ================= */
