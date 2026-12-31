@@ -372,11 +372,12 @@ function load() {
     save();
   }
   if (!S.limits) { // v18: límite diario fijo + sobre de compras del mes; Salud va como imprevisto
-    S.limits = { on: true, daily: 45, cap: 100, compras: 330, since: todayISO() };
+    S.limits = { on: true, daily: 45, cap: 100, compras: 330, cardApart: true, since: todayISO() };
     if (!S.catsG.includes('Compras')) { const i = S.catsG.indexOf('Otros'); S.catsG.splice(i >= 0 ? i : S.catsG.length, 0, 'Compras'); }
     S.catsHidden = (S.catsHidden || []).filter(c => c !== 'Compras');
     save();
   }
+  if (S.limits && S.limits.cardApart === undefined) { S.limits.cardApart = true; save(); } // v20
   if (S.card.openClose === undefined) { // de v1/v2: los S/ 745 eran consumos del periodo que cierra el 25 nov
     Object.assign(S.card, { openBase: S.card.base || 0, openClose: '2026-11-25', prevBase: 0, prevClose: '2026-10-23', closeDay: 25 });
     delete S.card.base; delete S.card.payDay; save();
@@ -604,7 +605,9 @@ function upcoming() {
 /* ---------- Gasto diario con acumulado: monto fijo por día; lo que no gastas pasa a mañana ---------- */
 const isDaily = m => m.type === 'gasto' && CASH.includes(m.method) && !m.fixedId && !m.loan && !m.goalId;
 // gasto que cuenta para los sobres: cualquier medio menos la tarjeta de alimentos (es plata aparte)
-const inLimit = m => m.type === 'gasto' && !m.fixedId && !m.loan && !m.goalId && m.method !== 'Tarjeta alimentos';
+// v20: si la tarjeta tiene presupuesto propio (su tope), lo que pagas con ella no cuenta en el límite del día ni en compras
+const cardApart = () => !!(S.limits && S.limits.cardApart);
+const inLimit = m => m.type === 'gasto' && !m.fixedId && !m.loan && !m.goalId && m.method !== 'Tarjeta alimentos' && !(cardApart() && m.method === 'Tarjeta de crédito');
 function limitDaily() {
   const L = S.limits, today = todayISO(), c0 = cycle(0);
   const per = {};
@@ -881,13 +884,13 @@ function vInicio() {
         <div class="bar ${D.left < 0 ? 'over' : lpct >= 80 ? 'warn' : ''}"><i style="width:${lpct}%"></i></div>
         <div class="note sub mt8">Si no gastas más hoy, mañana tendrás <b style="color:var(--text)">${fmt(D.tomorrow)}</b>${D.tomorrow >= D.cap ? ' (tope de acumulado)' : ''}.</div>
         ${D.sobra > 0.004 ? `<div class="note sub mt8" style="color:var(--green)">Este mes te sobraron <b>${fmt(D.sobra)}</b> por encima del tope de ${fmt(D.cap, 0)}. <button class="btn sm" data-act="goto" data-v="analisis">Mandarlos a una meta</button></div>` : ''}
-        <div class="sub mt8" style="font-size:12px">Cuenta comida, comidas fuera y transporte con cualquier medio de pago (menos la tarjeta de alimentos). Compras y Salud van aparte.</div></div>
-      <div class="card"><h2>Compras del mes <span class="pill">${fmt(S.limits.compras, 0)}</span></h2>
+        <div class="sub mt8" style="font-size:12px">${cardApart() ? 'Cuenta comida, comidas fuera y transporte pagados en efectivo, débito o Yape/Plin. La tarjeta de crédito va con su propio tope.' : 'Cuenta comida, comidas fuera y transporte con cualquier medio de pago (menos la tarjeta de alimentos).'} ${S.limits.compras > 0 ? 'Compras y Salud van aparte.' : 'Salud va aparte.'}${S.limits.compras > 0 || !M.imp ? '' : ` Imprevistos (Salud) este mes: <b>${fmt(M.imp)}</b>.`}</div></div>
+      ${S.limits.compras <= 0 ? '' : `<div class="card"><h2>Compras del mes <span class="pill">${fmt(S.limits.compras, 0)}</span></h2>
         <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:10px"><div><div class="sub">te quedan</div><div class="big" style="font-size:26px;color:${M.comprasLeft < 0 ? 'var(--red)' : 'var(--text)'}">${M.comprasLeft < 0 ? '−' + fmt(-M.comprasLeft) : fmtC(M.comprasLeft, 'compras')}</div></div>
           <div class="sub" style="text-align:right">gastaste ${fmt(M.compras, 0)}<br>hasta el ${dShort(cycle(0).end)}</div></div>
         <div class="bar ${M.comprasLeft < 0 ? 'over' : cp >= 80 ? 'warn' : ''}"><i style="width:${cp}%"></i></div>
         <div class="sub mt8">Ropa, zapatillas, cosas para la casa, "Otros"… No tocan tu límite del día. Si algo grande no entra, págalo desde una meta.</div>
-        ${M.imp ? `<div class="sub mt8">Imprevistos (Salud) este mes: <b style="color:var(--text)">${fmt(M.imp)}</b> · no cuentan en ningún sobre.</div>` : ''}</div>`;
+        ${M.imp ? `<div class="sub mt8">Imprevistos (Salud) este mes: <b style="color:var(--text)">${fmt(M.imp)}</b> · no cuentan en ningún sobre.</div>` : ''}</div>`}`;
     }
     const line = (dot, label, note, amt, cls = '') => `<div class="row"><i class="dot" style="background:${dot}"></i><div class="t"><b>${esc(label)}</b>${note ? `<span>${esc(note)}</span>` : ''}</div><div class="amt ${cls}">${amt}</div></div>`;
     const heroSaldo = D.fixed
@@ -1283,7 +1286,8 @@ function vAjustes() {
     ${sr('lim-daily', 'Límite del día<br><span class="sub">comida, comidas fuera, transporte</span>', S.limits.daily.toFixed(2))}
     ${sr('lim-cap', 'Máximo acumulado en un día<br><span class="sub">lo que pase de aquí va a "sobrante"</span>', S.limits.cap.toFixed(2))}
     ${sr('lim-comp', 'Compras al mes<br><span class="sub">ropa, zapatillas, casa, Otros…</span>', S.limits.compras.toFixed(2))}
-    <div class="sub mt8">Salud va como imprevisto (fuera de los dos). Los fijos, la tarjeta de alimentos y lo que pagas desde una meta tampoco cuentan.</div>
+    <div class="row catrow"><div class="t"><b>Tarjeta de crédito aparte</b><span>${cardApart() ? 'lo que pagas con tarjeta va contra su tope (' + fmt(S.card.cap, 0) + '), no contra el límite del día ni compras' : 'lo que pagas con tarjeta también cuenta en el límite del día y en compras'}</span></div><button class="sw ${cardApart() ? 'on' : ''}" data-act="cardapart" aria-label="Tarjeta aparte"></button></div>
+    <div class="sub mt8">Salud va como imprevisto (fuera de los dos). Los fijos, la tarjeta de alimentos y lo que pagas desde una meta tampoco cuentan. Pon compras en 0 si tus compras van con la tarjeta.</div>
     <button class="btn block mt" data-act="savelimits">Guardar</button></div>
   <div class="card"><h2>Gastos fijos <button data-act="newfixed">+ Añadir</button></h2>${fixed}
     <div class="sub mt8">Se apuntan solos el día que vencen, desde el ${dShort(S.startFrom)}.</div></div>
@@ -1322,7 +1326,7 @@ function vAjustes() {
     <div class="sub" style="margin-bottom:12px">Tus datos viven solo en este iPhone. Guarda una copia en Archivos o iCloud de vez en cuando.</div>
     <div class="cta"><button class="btn gold" data-act="export">Exportar copia</button><button class="btn" data-act="import">Importar copia</button><button class="btn" data-act="csv">Exportar a Excel (CSV)</button></div>
     <button class="btn danger block mt" data-act="reset">Borrar todo</button></div>
-  <div class="sub" style="text-align:center;margin:18px 0">Finanzas · v19</div>`;
+  <div class="sub" style="text-align:center;margin:18px 0">Finanzas · v20</div>`;
 }
 
 /* ================= Formularios ================= */
@@ -1361,12 +1365,15 @@ function updPreview() {
   if (!el) return;
   const date = ($('#f-date') || {}).value || todayISO();
   if (m.type !== 'gasto' || m.id || m.loan || m.fixedId) { el.innerHTML = ''; return; }
+  if (limOn() && cardApart() && m.method === 'Tarjeta de crédito') { el.innerHTML = cardPrev(a) + '<br><span class="sub">Con tarjeta: cuenta en su tope, no en tu límite del día</span>'; return; }
   if (limOn() && m.method !== 'Tarjeta alimentos' && !m.goalId) {
     const b = bucketOf(m.category), parts = [];
     if (b === 'dia' && date === todayISO()) {
       const D = limitDaily(), after = D.left - a;
       parts.push(D.left < 0 ? `Hoy ya te pasaste <b style="color:var(--red)">${fmt(-D.left)}</b>`
         : `Hoy te quedan <b>${fmt(D.left)}</b>${a > 0 ? ` → ${after < 0 ? `<b style="color:var(--red)">te pasas ${fmt(-after)}</b>, mañana tendrás <b>${fmt(Math.min(D.cap, after + D.base))}</b>` : `después <b style="color:var(--green)">${fmt(after)}</b>`}` : ''}`);
+    } else if (b === 'compras' && S.limits.compras <= 0) {
+      parts.push(cardApart() ? 'Compras: no tienes sobre en efectivo. Mejor págalo con la tarjeta (su tope) o desde una meta' : 'Compras: no tienes sobre. Págalo desde una meta');
     } else if (b === 'compras') {
       const M = limitMonth(), after = M.comprasLeft - a;
       parts.push(`Compras del mes: te quedan <b>${fmt(M.comprasLeft)}</b>${a > 0 ? ` → ${after < 0 ? `<b style="color:var(--red)">no entra (−${fmt(-after)})</b>${(S.goals || []).some(g => goalSaved(g) > 0) && CASH.includes(m.method) ? ' · puedes pagarlo desde una meta' : ''}` : `después <b>${fmt(after)}</b>`}` : ''}`);
@@ -1714,6 +1721,7 @@ const actions = {
     Object.assign(L, vals, { name: $('#l-name').value.trim() || 'Crédito', next: $('#l-next').value || L.next, baseAt: Date.now() });
     save(); render(); toast('Crédito actualizado');
   },
+  cardapart() { S.limits.cardApart = !S.limits.cardApart; save(); render(); toast(S.limits.cardApart ? 'La tarjeta va con su propio tope' : 'La tarjeta cuenta en tu límite'); },
   limtoggle() { S.limits.on = !S.limits.on; save(); render(); toast(S.limits.on ? 'Límite fijo activado' : 'Límite fijo apagado'); },
   savelimits() {
     const d = num($('#lim-daily').value), c = num($('#lim-cap').value), k = num($('#lim-comp').value);
